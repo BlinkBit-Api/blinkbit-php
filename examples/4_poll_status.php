@@ -15,7 +15,8 @@
  *   - Max duration adapts to order expiresAt (default: 30 min)
  *   - Stop immediately on final status
  *
- * Final statuses: done, deleted, returned, expired, cancelled, failed, refund
+ * Terminal statuses: done, returned, deleted
+ * Error statuses (not terminal, awaiting resolution): errorPayment, errorPayout
  */
 
 require_once __DIR__ . '/../src/BlinkBitAPI.php';

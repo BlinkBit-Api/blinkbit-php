@@ -15,7 +15,7 @@ sequenceDiagram
     Platform->>API: createOrder(ipnUrl, ipnSecret)
     API-->>Platform: Order created (uid, secret)
     User->>API: Sends payment
-    API->>Platform: POST ipnUrl (status: hold)
+    API->>Platform: POST ipnUrl (status: inProgress)
     Platform-->>API: 200 OK
     API->>Platform: POST ipnUrl (status: inProgressPayout)
     Platform-->>API: 200 OK
@@ -75,7 +75,7 @@ $status   = $body['status']   ?? null;
 
 // Handle status change in your application
 switch ($status) {
-    case 'hold':
+    case 'inProgress':
         // Payment detected, waiting for confirmations
         break;
     case 'inProgressPayout':
@@ -84,10 +84,20 @@ switch ($status) {
     case 'done':
         // Order completed — credit user account
         break;
-    case 'expired':
-    case 'cancelled':
-    case 'failed':
-        // Order failed — notify user
+    case 'errorPayment':
+        // Inbound payment failed — notify user
+        break;
+    case 'errorPayout':
+        // Payout failed — alert admin + notify user
+        break;
+    case 'returned':
+        // Funds returned — notify user
+        break;
+    case 'deleted':
+        // Order cancelled
+        break;
+    case 'hold':
+        // Frozen — alert admin, manual review required
         break;
 }
 

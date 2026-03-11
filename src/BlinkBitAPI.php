@@ -148,7 +148,44 @@ class BlinkBitAPI
     }
 
     /**
-     * Check if an order status is final (no further changes expected).
+     * Generate the payment page URL for an order.
+     *
+     * For withdrawal orders (Wallet -> Blockchain), the user must confirm
+     * the wallet debit via this page ("Pay from my wallet" button).
+     * Redirect the user to this URL after creating a withdrawal order.
+     *
+     * @param int|string $orderUID  Order UID from createOrder()
+     * @param string $orderSecret   Order secret from createOrder()
+     * @param string $lang          Language code (default: "en")
+     * @return string               Full payment page URL
+     */
+    public function getPaymentUrl($orderUID, string $orderSecret, string $lang = 'en'): string
+    {
+        $baseUrl = preg_replace('#/service/api/v1/?$#', '', rtrim($this->apiUrl, '/'));
+        return "{$baseUrl}/{$lang}/payment/{$orderUID}/{$orderSecret}";
+    }
+
+    /**
+     * Generate the order page URL (public order view).
+     *
+     * @param int|string $orderUID  Order UID from createOrder()
+     * @param string $orderSecret   Order secret from createOrder()
+     * @param string $lang          Language code (default: "en")
+     * @return string               Full order page URL
+     */
+    public function getOrderUrl($orderUID, string $orderSecret, string $lang = 'en'): string
+    {
+        $baseUrl = preg_replace('#/service/api/v1/?$#', '', rtrim($this->apiUrl, '/'));
+        return "{$baseUrl}/{$lang}/order/{$orderUID}/{$orderSecret}";
+    }
+
+    /**
+     * Check if an order status is terminal (no further changes expected).
+     *
+     * Terminal: done, returned, deleted
+     * Non-terminal active: new, waitPayment, inProgress, inProgressPayout
+     * Non-terminal error: errorPayment, errorPayout (awaiting resolution)
+     * Non-terminal frozen: hold (manual review required)
      *
      * @param string $status  Order status string
      * @return bool
@@ -156,9 +193,7 @@ class BlinkBitAPI
     public static function isFinalStatus(string $status): bool
     {
         return in_array(strtolower($status), [
-            'done', 'deleted', 'returned', 'expired',
-            'cancelled', 'failed', 'error', 'refund',
-            'success', 'completed',
+            'done', 'returned', 'deleted',
         ], true);
     }
 

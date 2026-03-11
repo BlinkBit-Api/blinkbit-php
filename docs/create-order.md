@@ -141,9 +141,13 @@ The user **must** be registered in the system with this email address.
 
 **Use case:** User withdraws cryptocurrency from the platform to an external wallet address.
 
+> **Important:** Withdrawals from internal wallet require **user confirmation**. The API creates the order, but the user must visit the payment page and click "Pay from my wallet" to authorize the debit. This cannot be automated via API.
+
 ```mermaid
 flowchart LR
-    create["createOrder()"] --> process[System processes]
+    create["createOrder()"] --> redirect[Redirect user to payment page]
+    redirect --> confirm["User clicks 'Pay from my wallet'"]
+    confirm --> process[System processes]
     process --> payout[System sends crypto]
     payout --> done[Order: done]
 ```
@@ -164,12 +168,38 @@ $order = $api->createOrder([
 ]);
 
 echo "Withdrawal order created: " . $order['uid'] . PHP_EOL;
+
+// Generate the payment URL and redirect the user
+$paymentUrl = $api->getPaymentUrl($order['uid'], $order['secret']);
+echo "Redirect user to: {$paymentUrl}" . PHP_EOL;
+// e.g. https://www.blinkbit.co/en/payment/1680/MEXiZUccrpzYEODwR4QAwhw8
+
+// After the user confirms payment, poll or listen for webhook:
+// waitPayment → inProgress → inProgressPayout → done
+```
+
+### Withdrawal Integration Flow
+
+1. **Create order** via `createOrder()` — returns `uid` and `secret`
+2. **Redirect user** to `getPaymentUrl($uid, $secret)` — the payment page
+3. **User authorizes** the wallet debit by clicking "Pay from my wallet"
+4. **Listen for status** via webhook or polling — order transitions through `inProgress` → `done`
+
+### URL Helpers
+
+```php
+// Payment page — user confirms and pays here
+$paymentUrl = $api->getPaymentUrl($order['uid'], $order['secret']);
+
+// Order status page — read-only view of the order
+$orderUrl = $api->getOrderUrl($order['uid'], $order['secret']);
 ```
 
 For withdrawals:
 - `toValues` must include the **payout wallet address** (the `wallet` field from `to.fields[]`)
-- `toValues` must include the **user email**
+- `toValues` must include the **user email** (identifies whose wallet to debit)
 - `fromValues` remains empty (`stdClass`) since funds come from the internal wallet
+- User **must** be logged in and visit the payment page to authorize the withdrawal
 
 ---
 

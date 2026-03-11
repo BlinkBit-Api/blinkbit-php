@@ -37,7 +37,7 @@ $scenario = 'deposit';
 
 switch ($scenario) {
 
-    case 'deposit':
+    case 'deposit':  
         $routeId = '69b1312318bf5aba3d98e1ed';
         $params  = [
             'routeId'     => $routeId,
@@ -55,20 +55,20 @@ switch ($scenario) {
         break;
 
     case 'withdrawal':
-        $routeId = '689069a362775b59dd0ddf15';
+        $routeId = '69b16c658fa326b976e60e9c';
         $params  = [
             'routeId'     => $routeId,
             'amount'      => '10',
             'toValues'    => [
                 ['key' => 'email',  'value' => 'test1@gmail.com'],
-                ['key' => 'wallet', 'value' => '0xYOUR_ERC20_ADDRESS_HERE'],
+                ['key' => '68a714dce58f2c1523edbcf5', 'value' => '0xcabce0025c45ad50f5cc94ae88cc82c98f033086'],
             ],
             'routeValues' => [
                 ['_id' => '68a6c2fd3bfd746eac192f20', 'value' => 'API test withdrawal'],
             ],
         ];
         echo "Scenario:  WITHDRAWAL (skipPreview=true)" . PHP_EOL;
-        echo "Route:     USDT (Wallet) -> USDT (ERC20)" . PHP_EOL;
+        echo "Route:     TAPI (Wallet) -> TAPI (ERC20)" . PHP_EOL;
         echo "Expected:  system pays out to provided address" . PHP_EOL;
         break;
 
@@ -107,6 +107,15 @@ try {
     ], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
 
     echo "Saved to output/last_order.json" . PHP_EOL;
+
+    if ($scenario === 'withdrawal') {
+        $paymentUrl = $api->getPaymentUrl($uid, $secret);
+        echo PHP_EOL;
+        echo "  WITHDRAWAL: user must confirm payment at:" . PHP_EOL;
+        echo "  {$paymentUrl}" . PHP_EOL;
+        echo PHP_EOL;
+    }
+
     echo ">> Next: php examples/3_get_order.php    (check deposit address)" . PHP_EOL;
     echo ">> Then: php examples/4_poll_status.php   (poll until final status)" . PHP_EOL;
 

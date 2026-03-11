@@ -187,6 +187,57 @@ $result = $api->updateOrderStatus('1668', 'MEXiZUccrpzYEODwR4QAwhw8', 'confirmed
 
 ---
 
+## URL Helpers
+
+### getPaymentUrl()
+
+```php
+public function getPaymentUrl($orderUID, string $orderSecret, string $lang = 'en'): string
+```
+
+Generate the payment page URL for an order. For **withdrawal orders**, redirect the user to this URL — they must click "Pay from my wallet" to authorize the wallet debit.
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `$orderUID` | `int\|string` | Order UID from `createOrder()` |
+| `$orderSecret` | `string` | Order secret from `createOrder()` |
+| `$lang` | `string` | Language code (default: `"en"`) |
+
+**Returns:** Full payment page URL.
+
+```php
+$url = $api->getPaymentUrl($order['uid'], $order['secret']);
+// "https://www.blinkbit.co/en/payment/1680/MEXiZUccrpzYEODwR4QAwhw8"
+
+// Redirect user (e.g. in a web application):
+header("Location: {$url}");
+```
+
+---
+
+### getOrderUrl()
+
+```php
+public function getOrderUrl($orderUID, string $orderSecret, string $lang = 'en'): string
+```
+
+Generate the public order status page URL (read-only view).
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `$orderUID` | `int\|string` | Order UID from `createOrder()` |
+| `$orderSecret` | `string` | Order secret from `createOrder()` |
+| `$lang` | `string` | Language code (default: `"en"`) |
+
+**Returns:** Full order page URL.
+
+```php
+$url = $api->getOrderUrl($order['uid'], $order['secret']);
+// "https://www.blinkbit.co/en/order/1680/MEXiZUccrpzYEODwR4QAwhw8"
+```
+
+---
+
 ## Static Helpers
 
 ### isFinalStatus()
@@ -197,12 +248,12 @@ public static function isFinalStatus(string $status): bool
 
 Check if an order status is terminal (no further changes expected).
 
-| Status | Final |
-|--------|-------|
-| `done`, `success`, `completed` | Yes |
-| `deleted`, `cancelled`, `expired` | Yes |
-| `returned`, `refund`, `failed`, `error` | Yes |
-| `waitPayment`, `hold`, `inProgressPayout` | No |
+| Status | Terminal |
+|--------|----------|
+| `done`, `returned`, `deleted` | Yes |
+| `new`, `waitPayment`, `inProgress`, `inProgressPayout` | No (active) |
+| `errorPayment`, `errorPayout` | No (error — awaiting resolution) |
+| `hold` | No (frozen — manual review) |
 
 ```php
 if (BlinkBitAPI::isFinalStatus($order['status'])) {

@@ -56,49 +56,73 @@ $order = $api->getOrder((string) $orderUID, $orderSecret);
 
 ```mermaid
 flowchart TD
-    waitPayment[waitPayment] --> hold[hold]
-    hold --> inProgressPayout[inProgressPayout]
+    new[new] --> waitPayment[waitPayment]
+    waitPayment --> inProgress[inProgress]
+    inProgress --> inProgressPayout[inProgressPayout]
     inProgressPayout --> done[done]
-    waitPayment --> expired[expired]
-    hold --> errorPayout[errorPayout]
-    inProgressPayout --> errorPayout
-    errorPayout --> returned[returned]
-    waitPayment --> cancelled[cancelled]
     waitPayment --> deleted[deleted]
+    inProgress --> errorPayment[errorPayment]
+    inProgressPayout --> errorPayout[errorPayout]
+    errorPayout --> returned[returned]
+    waitPayment -.-> hold[hold]
+    inProgress -.-> hold
+    inProgressPayout -.-> hold
+
+    style done fill:#4CAF50,color:#fff
+    style errorPayment fill:#e91e63,color:#fff
+    style errorPayout fill:#e91e63,color:#fff
+    style returned fill:#9e9e9e,color:#fff
+    style deleted fill:#9e9e9e,color:#fff
+    style hold fill:#ff9800,color:#000
 ```
 
 ### Status Descriptions
 
 | Status | Type | Description |
 |--------|------|-------------|
-| `waitPayment` | Active | Waiting for user to send funds to deposit address |
-| `hold` | Active | Payment received, awaiting blockchain confirmations |
-| `inProgressPayout` | Active | Confirmations received, payout is being processed |
-| `done` | **Final** | Order completed successfully |
-| `expired` | **Final** | Payment window expired (order TTL exceeded) |
-| `cancelled` | **Final** | Order cancelled by user or system |
-| `deleted` | **Final** | Order deleted |
-| `errorPayout` | Active | Payout failed (may retry or return) |
-| `returned` | **Final** | Funds returned to sender after payout error |
-| `failed` | **Final** | Order failed permanently |
-| `refund` | **Final** | Funds refunded |
+| `new` | Active | Order created |
+| `waitPayment` | Active | Waiting for customer to send funds |
+| `inProgress` | Active | Payment detected; processing / waiting for confirmations |
+| `inProgressPayout` | Active | Inbound payment accepted; order queued for payout/settlement |
+| `done` | **Terminal** | Success — funds credited / payout completed |
+| `errorPayment` | Error | Inbound payment failed — awaiting resolution |
+| `errorPayout` | Error | Payout failed — awaiting resolution |
+| `hold` | Frozen | Manual review required |
+| `returned` | **Terminal** | Funds returned to sender (exchange conditions not met) |
+| `deleted` | **Terminal** | Order cancelled / deleted |
 
-### Real Example: Successful Deposit
+> **`errorPayment`, `errorPayout`, and `hold` are not terminal.** These statuses indicate a problem that needs resolution. The order may still transition to `returned`, `deleted`, or be retried. Alert your admin team when these statuses are received.
 
-Based on actual tested order lifecycle:
+### Happy Path
 
 ```
-waitPayment → hold → inProgressPayout → done
+new → waitPayment → inProgress → inProgressPayout → done
 ```
 
-1. **waitPayment** — order created, deposit address generated, waiting for user to send crypto
-2. **hold** — blockchain transaction detected, waiting for required confirmations (e.g. 7)
-3. **inProgressPayout** — confirmations reached, crediting funds to internal wallet
-4. **done** — funds credited, order complete
+1. **new** — order created in the system
+2. **waitPayment** — deposit address generated, waiting for user to send crypto
+3. **inProgress** — blockchain transaction detected, waiting for required confirmations
+4. **inProgressPayout** — confirmations reached, payout/settlement queued
+5. **done** — funds credited, order complete
 
-## Check if Status is Final
+### Failure Paths
 
-Use the static helper to determine if an order has reached a terminal state:
+Failure transitions vary by route, but usually end in:
+
+- **`errorPayment`** — deposit/inbound payment failed
+- **`errorPayout`** — payout failed
+- **`returned`** — funds returned to sender
+- **`deleted`** — order cancelled
+
+## Terminal States
+
+Stop polling and finalize your internal state when the order reaches one of these:
+
+`done` · `returned` · `deleted`
+
+> **Note:** `errorPayment` and `errorPayout` are **not terminal**. They indicate an error that may still be resolved (e.g. retry, manual intervention, or transition to `returned`/`deleted`). Continue polling or wait for webhook updates when you receive an error status.
+
+Use the static helper to check:
 
 ```php
 $order  = $api->getOrder((string) $uid, $secret);
@@ -111,7 +135,16 @@ if (BlinkBitAPI::isFinalStatus($status)) {
 }
 ```
 
-Final statuses: `done`, `deleted`, `returned`, `expired`, `cancelled`, `failed`, `error`, `refund`, `success`, `completed`
+### Recommended Partner Handling
+
+| Status | Action |
+|--------|--------|
+| `done` | Notify customer — order completed |
+| `errorPayment` | Notify customer — payment failed |
+| `errorPayout` | Alert admin + notify customer — payout failed |
+| `returned` | Notify customer — funds returned |
+| `deleted` | Update internal state — order cancelled |
+| `hold` | Alert admin — manual review required |
 
 ## Polling Strategy
 
@@ -121,10 +154,12 @@ Polling should be used **only as a fallback** when webhooks are not received.
 
 | Parameter | Value | Rationale |
 |-----------|-------|-----------|
-| Interval | 30 seconds | Balance between responsiveness and API load |
-| Max duration | 30 minutes | Default order TTL |
-| Adaptive | Use `expiresAt` | Adjust duration based on order expiration |
-| Stop condition | Final status reached | Stop immediately, don't waste requests |
+| Interval | 30–60 seconds | Balance between responsiveness and API load |
+| Max duration | Up to 30 minutes | Typical order lifetime |
+| Adaptive | Use `expiresAt` | Adjust duration based on order expiration / payment window |
+| Stop condition | Terminal status reached | Stop immediately on `done`, `returned`, `deleted` |
+
+> The exact polling duration may depend on the order lifetime configured by the exchange operator (payment window, order expiration). Processing time can vary depending on the exchange workflow.
 
 ### Implementation
 
