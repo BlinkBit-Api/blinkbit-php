@@ -1,0 +1,299 @@
+<?php
+
+require_once __DIR__ . '/BlinkBitAPIException.php';
+
+/**
+ * BlinkBit REST API Client (PHP SDK)
+ *
+ * Provides typed methods for the BlinkBit exchange platform API.
+ *
+ * Authentication: HMAC-SHA256 signature with nonce (ms timestamp).
+ *   1. Merge all GET + POST params into one JSON object
+ *   2. checksum = SHA256(json)
+ *   3. hash     = SHA256(checksum + apiSecret)
+ *
+ * Usage:
+ *   $api = new BlinkBitAPI($url, $key, $secret);
+ *   $routes = $api->getRoutes();
+ *   $order  = $api->createOrder([...]);
+ *   $status = $api->getOrder($uid, $secret);
+ */
+class BlinkBitAPI
+{
+    private string $apiUrl;
+    private string $apiKey;
+    private string $apiSecret;
+
+    public function __construct(string $apiUrl, string $apiKey, string $apiSecret)
+    {
+        if (empty($apiUrl) || empty($apiKey) || empty($apiSecret)) {
+            throw new InvalidArgumentException('apiUrl, apiKey and apiSecret are required');
+        }
+
+        $this->apiUrl    = rtrim($apiUrl, '/') . '/';
+        $this->apiKey    = $apiKey;
+        $this->apiSecret = $apiSecret;
+    }
+
+    // =========================================================================
+    //  ROUTES
+    // =========================================================================
+
+    /**
+     * Get all available exchange routes.
+     *
+     * @return array List of route objects with from/to assets, rates, fees, limits.
+     * @throws BlinkBitAPIException
+     */
+    public function getRoutes(): array
+    {
+        $data = $this->request('GET:public/exchanger/route/get');
+        return $data['routes'] ?? $data;
+    }
+
+    /**
+     * Get single route details including required form fields.
+     *
+     * Returns fromFields, toFields, and routeFields arrays that describe
+     * which parameters are required/optional when creating an order.
+     *
+     * @param string $routeId  Route ID from getRoutes()
+     * @return array           Route object with fields metadata.
+     * @throws BlinkBitAPIException
+     */
+    public function getRoute(string $routeId): array
+    {
+        $data = $this->request('GET:public/exchanger/route/get/one', [
+            'get' => ['id' => $routeId],
+        ]);
+        return $data['route'] ?? $data;
+    }
+
+    // =========================================================================
+    //  ORDERS
+    // =========================================================================
+
+    /**
+     * Create a new exchange order.
+     *
+     * @param array $params {
+     *   @type string $routeId      Route ID (required)
+     *   @type string $amount       Exchange amount (required)
+     *   @type array  $toValues     Destination fields: [["key"=>"email","value"=>"..."], ...]
+     *   @type mixed  $fromValues   Source fields (stdClass for empty, or array of key/value)
+     *   @type array  $routeValues  Route-specific fields: [["_id"=>"mongoId","value"=>"..."], ...]
+     *   @type bool   $agreement    Terms acceptance (default: true)
+     *   @type bool   $skipPreview  Skip preview step (default: true)
+     *   @type string $lang         Language code (default: "en")
+     * }
+     * @return array Created order object (uid, rid, secret, status, etc.)
+     * @throws BlinkBitAPIException
+     */
+    public function createOrder(array $params): array
+    {
+        $defaults = [
+            'fromValues'  => new \stdClass(),
+            'toValues'    => [],
+            'routeValues' => [],
+            'agreement'   => true,
+            'skipPreview' => true,
+            'lang'        => 'en',
+        ];
+
+        return $this->request('POST:public/exchanger/order/create', [
+            'post' => array_merge($defaults, $params),
+        ]);
+    }
+
+    /**
+     * Retrieve current order details (status, amounts, deposit address, etc.).
+     *
+     * Deposit address path in response:
+     *   route.from.paymentDetails.merchant.data.merchantData.walletAddr
+     *
+     * @param string $orderUID    Order UID (uid or rid from createOrder response)
+     * @param string $orderSecret Order secret from createOrder response
+     * @return array              Order object
+     * @throws BlinkBitAPIException
+     */
+    public function getOrder(string $orderUID, string $orderSecret): array
+    {
+        $data = $this->request('GET:public/exchanger/order/get', [
+            'get' => [
+                'orderUID'    => $orderUID,
+                'orderSecret' => $orderSecret,
+            ],
+        ]);
+        return $data['order'] ?? $data;
+    }
+
+    /**
+     * Update order status (e.g. confirm a preview order).
+     *
+     * @param string $orderUID    Order UID
+     * @param string $orderSecret Order secret
+     * @param string $status      New status (e.g. "confirmed")
+     * @return array              Updated order object
+     * @throws BlinkBitAPIException
+     */
+    public function updateOrderStatus(string $orderUID, string $orderSecret, string $status): array
+    {
+        return $this->request('PUT:public/exchanger/order/update-status', [
+            'post' => [
+                'orderUID'    => $orderUID,
+                'orderSecret' => $orderSecret,
+                'status'      => $status,
+            ],
+        ]);
+    }
+
+    /**
+     * Check if an order status is final (no further changes expected).
+     *
+     * @param string $status  Order status string
+     * @return bool
+     */
+    public static function isFinalStatus(string $status): bool
+    {
+        return in_array(strtolower($status), [
+            'done', 'deleted', 'returned', 'expired',
+            'cancelled', 'failed', 'error', 'refund',
+            'success', 'completed',
+        ], true);
+    }
+
+    /**
+     * Extract deposit address from order data.
+     *
+     * @param array $order  Order object from getOrder()
+     * @return string|null  Deposit wallet address or null if not available
+     */
+    public static function getDepositAddress(array $order): ?string
+    {
+        return $order['route']['from']['paymentDetails']['merchant']['data']['merchantData']['walletAddr'] ?? null;
+    }
+
+    /**
+     * Extract required confirmations count from order data.
+     *
+     * @param array $order  Order object from getOrder()
+     * @return int|null     Number of confirmations needed or null
+     */
+    public static function getRequiredConfirmations(array $order): ?int
+    {
+        $val = $order['route']['from']['paymentDetails']['merchant']['data']['merchantData']['confirmationsNeed'] ?? null;
+        return $val !== null ? (int) $val : null;
+    }
+
+    // =========================================================================
+    //  LOW-LEVEL HTTP
+    // =========================================================================
+
+    /**
+     * Execute a raw API request.
+     *
+     * Handles authentication (nonce, hash), JSON encoding, and error parsing.
+     * Prefer the typed methods above. Use this only for endpoints not yet wrapped.
+     *
+     * @param string $method  "HTTP_METHOD:endpoint" e.g. "GET:public/exchanger/route/get"
+     * @param array  $param   ['get' => [...], 'post' => [...]]
+     * @return array          Parsed response data
+     * @throws BlinkBitAPIException on API errors
+     * @throws RuntimeException on transport/parse errors
+     */
+    public function request(string $method, array $param = []): array
+    {
+        $get  = $param['get']  ?? [];
+        $post = $param['post'] ?? [];
+
+        [$httpMethod, $endpoint] = $this->parseMethod($method);
+
+        $get['nonce'] = (string) round(microtime(true) * 1000);
+
+        foreach ($get as &$value) {
+            $value = is_array($value) ? array_map('strval', $value) : (string) $value;
+        }
+        unset($value);
+
+        if (in_array($httpMethod, ['GET', 'HEAD'], true)) {
+            $post = [];
+        }
+
+        $hash = $this->generateHash($get, $post);
+        $url  = $this->apiUrl . $endpoint . '?' . http_build_query($get);
+
+        $headers = [
+            'Content-Type: application/json',
+            'Cache-Control: no-cache',
+            'apikey: ' . $this->apiKey,
+            'hash: ' . $hash,
+        ];
+
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_FOLLOWLOCATION => true,
+            CURLOPT_TIMEOUT        => 30,
+            CURLOPT_CUSTOMREQUEST  => $httpMethod,
+            CURLOPT_HTTPHEADER     => $headers,
+            CURLOPT_SSL_VERIFYPEER => true,
+        ]);
+
+        if (!in_array($httpMethod, ['GET', 'HEAD'], true) && !empty($post)) {
+            curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($post, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+        }
+
+        $response   = curl_exec($ch);
+        $statusCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlError  = curl_error($ch);
+        curl_close($ch);
+
+        if ($response === false) {
+            throw new RuntimeException("cURL error: {$curlError}");
+        }
+
+        if ($statusCode !== 200) {
+            throw new RuntimeException("HTTP {$statusCode}: {$response}");
+        }
+
+        $body = json_decode($response, true);
+        if ($body === null && json_last_error() !== JSON_ERROR_NONE) {
+            throw new RuntimeException('Invalid JSON: ' . json_last_error_msg() . ' | Raw: ' . substr($response, 0, 500));
+        }
+
+        if (!empty($body['success']) && isset($body['data'])) {
+            return $body['data'];
+        }
+        if (isset($body['result'])) {
+            return $body['result'];
+        }
+        if (isset($body['error'])) {
+            $msg = $body['error']['message'] ?? json_encode($body['error']);
+            throw new BlinkBitAPIException("API error: {$msg}", $body['error']);
+        }
+
+        return $body;
+    }
+
+    // =========================================================================
+    //  INTERNALS
+    // =========================================================================
+
+    private function generateHash(array $get, array $post): string
+    {
+        $merged   = array_merge($get, $post);
+        $json     = json_encode($merged, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        $checksum = hash('sha256', $json);
+
+        return hash('sha256', $checksum . $this->apiSecret);
+    }
+
+    private function parseMethod(string $method): array
+    {
+        $parts = explode(':', $method, 2);
+        if (count($parts) === 2) {
+            return [strtoupper($parts[0]), $parts[1]];
+        }
+        return ['POST', $parts[0]];
+    }
+}

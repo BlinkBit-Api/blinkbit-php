@@ -1,0 +1,23 @@
+{
+    "name": "blinkbit/php-sdk",
+    "description": "PHP SDK for the BlinkBit cryptocurrency exchange REST API",
+    "type": "library",
+    "license": "proprietary",
+    "require": {
+        "php": ">=7.4",
+        "ext-curl": "*",
+        "ext-json": "*"
+    },
+    "autoload": {
+        "classmap": [
+            "src/"
+        ]
+    },
+    "authors": [
+        {
+            "name": "BlinkBit",
+            "homepage": "https://www.blinkbit.co"
+        }
+    ],
+    "minimum-stability": "stable"
+}

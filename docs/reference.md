@@ -1,0 +1,304 @@
+# SDK Reference
+
+Complete reference for all public methods in the `BlinkBitAPI` class.
+
+## Constructor
+
+```php
+new BlinkBitAPI(string $apiUrl, string $apiKey, string $apiSecret)
+```
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `$apiUrl` | `string` | Base API URL (e.g. `https://your-domain.com/service/api/v1/`) |
+| `$apiKey` | `string` | API key (starts with `EX_`) |
+| `$apiSecret` | `string` | API secret (hex string) |
+
+**Throws:** `InvalidArgumentException` if any parameter is empty.
+
+```php
+$api = new BlinkBitAPI(
+    'https://your-domain.com/service/api/v1/',
+    'EX_YOUR_API_KEY',
+    'your_api_secret'
+);
+```
+
+---
+
+## Routes
+
+### getRoutes()
+
+```php
+public function getRoutes(): array
+```
+
+Fetch all available exchange routes.
+
+**Endpoint:** `GET public/exchanger/route/get`
+
+**Returns:** Array of route objects containing:
+- `routeId` — unique route identifier
+- `from` / `to` — asset info (name, symbol, min, max)
+- `rate` — exchange rate and fees
+- `isAutoPayout` — automatic payout flag
+
+**Throws:** `BlinkBitAPIException`
+
+```php
+$routes = $api->getRoutes();
+
+foreach ($routes as $route) {
+    echo $route['routeId'] . ': '
+       . $route['from']['name'] . ' -> ' . $route['to']['name']
+       . PHP_EOL;
+}
+```
+
+---
+
+### getRoute()
+
+```php
+public function getRoute(string $routeId): array
+```
+
+Get single route details including required form fields.
+
+**Endpoint:** `GET public/exchanger/route/get/one`
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `$routeId` | `string` | Route ID from `getRoutes()` |
+
+**Returns:** Route object with additional field metadata:
+- `from.fields[]` — source fields (maps to `fromValues`)
+- `to.fields[]` — destination fields (maps to `toValues`)
+- `fields[]` — route-level fields (maps to `routeValues`)
+
+**Throws:** `BlinkBitAPIException`
+
+```php
+$route = $api->getRoute('689067b08d3e62fe8cc80d4e');
+
+$toFields = $route['to']['fields'] ?? [];
+foreach ($toFields as $field) {
+    echo "{$field['name']}: {$field['_id']} "
+       . ($field['required'] ? '(required)' : '(optional)')
+       . PHP_EOL;
+}
+```
+
+---
+
+## Orders
+
+### createOrder()
+
+```php
+public function createOrder(array $params): array
+```
+
+Create a new exchange order.
+
+**Endpoint:** `POST public/exchanger/order/create`
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `routeId` | `string` | Yes | — | Route ID |
+| `amount` | `string` | Yes | — | Exchange amount |
+| `toValues` | `array` | Yes* | `[]` | Destination fields `[{"key":"...", "value":"..."}]` |
+| `fromValues` | `mixed` | No | `stdClass` | Source fields (empty object if not needed) |
+| `routeValues` | `array` | No | `[]` | Route fields `[{"_id":"...", "value":"..."}]` |
+| `agreement` | `bool` | No | `true` | Accept terms |
+| `skipPreview` | `bool` | No | `true` | Skip preview step |
+| `lang` | `string` | No | `"en"` | Language code |
+
+*Required when `skipPreview` is `true`.
+
+**Returns:** Order object with `uid`, `rid`, `secret`, `inAmount`, `outAmount`.
+
+**Throws:** `BlinkBitAPIException`
+
+```php
+$order = $api->createOrder([
+    'routeId' => '689067b08d3e62fe8cc80d4e',
+    'amount'  => '10',
+    'toValues' => [
+        ['key' => 'email', 'value' => 'user@example.com'],
+    ],
+]);
+```
+
+---
+
+### getOrder()
+
+```php
+public function getOrder(string $orderUID, string $orderSecret): array
+```
+
+Retrieve current order details.
+
+**Endpoint:** `GET public/exchanger/order/get`
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `$orderUID` | `string` | Order UID (`uid` or `rid` from `createOrder()`) |
+| `$orderSecret` | `string` | Order secret from `createOrder()` |
+
+**Returns:** Full order object including status, amounts, route details, deposit address, expiration time.
+
+**Throws:** `BlinkBitAPIException`
+
+```php
+$order = $api->getOrder('1668', 'MEXiZUccrpzYEODwR4QAwhw8');
+
+echo "Status: " . $order['status'] . PHP_EOL;
+echo "Expires: " . $order['expiresAt'] . PHP_EOL;
+```
+
+---
+
+### updateOrderStatus()
+
+```php
+public function updateOrderStatus(string $orderUID, string $orderSecret, string $status): array
+```
+
+Update an order's status (e.g. confirm a preview order).
+
+**Endpoint:** `PUT public/exchanger/order/update-status`
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `$orderUID` | `string` | Order UID |
+| `$orderSecret` | `string` | Order secret |
+| `$status` | `string` | New status (e.g. `"confirmed"`) |
+
+**Returns:** Updated order object.
+
+**Throws:** `BlinkBitAPIException`
+
+```php
+$result = $api->updateOrderStatus('1668', 'MEXiZUccrpzYEODwR4QAwhw8', 'confirmed');
+```
+
+---
+
+## Static Helpers
+
+### isFinalStatus()
+
+```php
+public static function isFinalStatus(string $status): bool
+```
+
+Check if an order status is terminal (no further changes expected).
+
+| Status | Final |
+|--------|-------|
+| `done`, `success`, `completed` | Yes |
+| `deleted`, `cancelled`, `expired` | Yes |
+| `returned`, `refund`, `failed`, `error` | Yes |
+| `waitPayment`, `hold`, `inProgressPayout` | No |
+
+```php
+if (BlinkBitAPI::isFinalStatus($order['status'])) {
+    echo "Order is complete." . PHP_EOL;
+}
+```
+
+---
+
+### getDepositAddress()
+
+```php
+public static function getDepositAddress(array $order): ?string
+```
+
+Extract the deposit wallet address from an order object.
+
+**Path:** `order.route.from.paymentDetails.merchant.data.merchantData.walletAddr`
+
+Returns `null` if the address is not available (e.g. withdrawal orders).
+
+```php
+$address = BlinkBitAPI::getDepositAddress($order);
+// "0xa1430858f8b9e21f973d9be60a81757f21f293dc"
+```
+
+---
+
+### getRequiredConfirmations()
+
+```php
+public static function getRequiredConfirmations(array $order): ?int
+```
+
+Extract the number of blockchain confirmations required.
+
+**Path:** `order.route.from.paymentDetails.merchant.data.merchantData.confirmationsNeed`
+
+Returns `null` if not available.
+
+```php
+$confirms = BlinkBitAPI::getRequiredConfirmations($order);
+// 7
+```
+
+---
+
+## Low-Level Request
+
+### request()
+
+```php
+public function request(string $method, array $param = []): array
+```
+
+Execute a raw API request with automatic authentication. Use this for endpoints not yet wrapped by the SDK.
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `$method` | `string` | `"HTTP_METHOD:endpoint"` e.g. `"GET:public/exchanger/route/get"` |
+| `$param` | `array` | `['get' => [...], 'post' => [...]]` |
+
+**Returns:** Parsed response data (unwrapped from `success`/`data` envelope).
+
+**Throws:** `BlinkBitAPIException` on API errors, `RuntimeException` on transport errors.
+
+```php
+$data = $api->request('GET:test/health');
+
+$data = $api->request('POST:public/exchanger/order/create', [
+    'post' => [
+        'routeId' => '...',
+        'amount'  => '10',
+    ],
+]);
+```
+
+---
+
+## BlinkBitAPIException
+
+Custom exception for API-level errors. Extends `RuntimeException`.
+
+### getErrorData()
+
+```php
+public function getErrorData(): array
+```
+
+Returns the full error payload from the API response for debugging.
+
+```php
+try {
+    $order = $api->createOrder([...]);
+} catch (BlinkBitAPIException $e) {
+    echo $e->getMessage();        // "API error: Param toValues is required..."
+    print_r($e->getErrorData());  // Full error object from API
+}
+```
