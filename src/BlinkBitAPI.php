@@ -148,6 +148,81 @@ class BlinkBitAPI
     }
 
     /**
+     * Confirm wallet payment for a withdrawal order.
+     *
+     * For withdrawal orders (Wallet -> Blockchain), this triggers the
+     * internal wallet debit — equivalent to clicking "Pay from my wallet" in UI.
+     *
+     * Endpoint: POST /service/merchant_call/internal_balance/url_confirm_pay
+     * (outside /api/v1/ namespace, but uses the same HMAC authentication)
+     *
+     * @param string $orderId  MongoDB _id of the order (from createOrder() response "_id" field)
+     * @return array           Result with ok=1 and confirmation message
+     * @throws BlinkBitAPIException on API-level errors
+     * @throws RuntimeException on transport errors
+     */
+    public function confirmWalletPayment(string $orderId): array
+    {
+        $serviceBase = preg_replace('#/api/v1/?$#', '/', rtrim($this->apiUrl, '/'));
+        $endpoint    = 'merchant_call/internal_balance/url_confirm_pay';
+        $url         = $serviceBase . $endpoint;
+
+        $post = ['order_id' => $orderId];
+        $get  = ['nonce' => (string) round(microtime(true) * 1000)];
+
+        $hash = $this->generateHash($get, $post);
+        $url .= '?' . http_build_query($get);
+
+        $headers = [
+            'Content-Type: application/json',
+            'Cache-Control: no-cache',
+            'apikey: ' . $this->apiKey,
+            'hash: ' . $hash,
+        ];
+
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT        => 30,
+            CURLOPT_POST           => true,
+            CURLOPT_POSTFIELDS     => json_encode($post, JSON_UNESCAPED_SLASHES),
+            CURLOPT_HTTPHEADER     => $headers,
+            CURLOPT_SSL_VERIFYPEER => true,
+        ]);
+
+        $response   = curl_exec($ch);
+        $statusCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlError  = curl_error($ch);
+        curl_close($ch);
+
+        if ($response === false) {
+            throw new \RuntimeException("cURL error: {$curlError}");
+        }
+
+        $body = json_decode($response, true);
+
+        if ($body === null && json_last_error() !== JSON_ERROR_NONE) {
+            throw new \RuntimeException("Invalid JSON (HTTP {$statusCode}): " . substr($response, 0, 500));
+        }
+
+        if (isset($body['result']['ok']) && $body['result']['ok'] === 1) {
+            return $body['result'];
+        }
+
+        if (isset($body['result']['error'])) {
+            $msg = $body['result']['error']['message'] ?? json_encode($body['result']['error']);
+            throw new BlinkBitAPIException("Wallet payment error: {$msg}", $body['result']['error']);
+        }
+
+        if (isset($body['error'])) {
+            $msg = $body['error']['message'] ?? json_encode($body['error']);
+            throw new BlinkBitAPIException("Wallet payment error: {$msg}", $body['error']);
+        }
+
+        return $body;
+    }
+
+    /**
      * Generate the payment page URL for an order.
      *
      * For withdrawal orders (Wallet -> Blockchain), the user must confirm

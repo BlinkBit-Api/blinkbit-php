@@ -109,10 +109,21 @@ try {
     echo "Saved to output/last_order.json" . PHP_EOL;
 
     if ($scenario === 'withdrawal') {
-        $paymentUrl = $api->getPaymentUrl($uid, $secret);
-        echo PHP_EOL;
-        echo "  WITHDRAWAL: user must confirm payment at:" . PHP_EOL;
-        echo "  {$paymentUrl}" . PHP_EOL;
+        $mongoId = $order['_id'] ?? null;
+        if ($mongoId) {
+            echo PHP_EOL . "Confirming wallet payment (_id: {$mongoId})..." . PHP_EOL;
+            try {
+                $confirmResult = $api->confirmWalletPayment($mongoId);
+                echo "  OK: " . ($confirmResult['message'] ?? 'confirmed') . PHP_EOL;
+            } catch (BlinkBitAPIException $e) {
+                echo "  Confirm error: " . $e->getMessage() . PHP_EOL;
+            }
+        } else {
+            $paymentUrl = $api->getPaymentUrl($uid, $secret);
+            echo PHP_EOL;
+            echo "  WITHDRAWAL: confirm manually at:" . PHP_EOL;
+            echo "  {$paymentUrl}" . PHP_EOL;
+        }
         echo PHP_EOL;
     }
 

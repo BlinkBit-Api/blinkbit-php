@@ -187,6 +187,36 @@ $result = $api->updateOrderStatus('1668', 'MEXiZUccrpzYEODwR4QAwhw8', 'confirmed
 
 ---
 
+### confirmWalletPayment()
+
+```php
+public function confirmWalletPayment(string $orderId): array
+```
+
+Confirm wallet payment for a withdrawal order. Triggers the internal wallet debit — equivalent to clicking "Pay from my wallet" in the UI.
+
+**Endpoint:** `POST /service/merchant_call/internal_balance/url_confirm_pay`
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `$orderId` | `string` | MongoDB `_id` of the order (from `createOrder()` response) |
+
+**Returns:** Result object with `ok` and `message`.
+
+**Throws:** `BlinkBitAPIException`, `RuntimeException`
+
+```php
+$order = $api->createOrder([...]);
+
+// Confirm the withdrawal — triggers wallet debit
+$result = $api->confirmWalletPayment($order['_id']);
+// {"ok": 1, "message": "Init payment we start check payment, it can take few minutes."}
+```
+
+> **Important:** Use the `_id` field (MongoDB ObjectId string) from the `createOrder()` response, **not** the numeric `uid`.
+
+---
+
 ## URL Helpers
 
 ### getPaymentUrl()

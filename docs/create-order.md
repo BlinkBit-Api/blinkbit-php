@@ -139,14 +139,11 @@ The user **must** be registered in the system with this email address.
 
 ## Withdrawal Flow
 
-**Use case:** User withdraws cryptocurrency from the platform to an external wallet address.
-
-> **Important:** Withdrawals from internal wallet require **user confirmation**. The API creates the order, but the user must visit the payment page and click "Pay from my wallet" to authorize the debit. This cannot be automated via API.
+**Use case:** User withdraws cryptocurrency from the platform to an external wallet address. Fully automated via API.
 
 ```mermaid
 flowchart LR
-    create["createOrder()"] --> redirect[Redirect user to payment page]
-    redirect --> confirm["User clicks 'Pay from my wallet'"]
+    create["createOrder()"] --> confirm["confirmWalletPayment(_id)"]
     confirm --> process[System processes]
     process --> payout[System sends crypto]
     payout --> done[Order: done]
@@ -155,6 +152,7 @@ flowchart LR
 ### Example
 
 ```php
+// Step 1: Create withdrawal order
 $order = $api->createOrder([
     'routeId' => '689069a362775b59dd0ddf15',  // USDT Wallet -> USDT ERC20
     'amount'  => '10',
@@ -167,39 +165,38 @@ $order = $api->createOrder([
     ],
 ]);
 
-echo "Withdrawal order created: " . $order['uid'] . PHP_EOL;
+echo "Order created: " . $order['uid'] . PHP_EOL;
 
-// Generate the payment URL and redirect the user
-$paymentUrl = $api->getPaymentUrl($order['uid'], $order['secret']);
-echo "Redirect user to: {$paymentUrl}" . PHP_EOL;
-// e.g. https://www.blinkbit.co/en/payment/1680/MEXiZUccrpzYEODwR4QAwhw8
+// Step 2: Confirm wallet payment (triggers internal wallet debit)
+$result = $api->confirmWalletPayment($order['_id']);
+echo $result['message'] . PHP_EOL;
+// "Init payment we start check payment, it can take few minutes."
 
-// After the user confirms payment, poll or listen for webhook:
+// Step 3: Poll or listen for webhook
 // waitPayment → inProgress → inProgressPayout → done
 ```
 
 ### Withdrawal Integration Flow
 
-1. **Create order** via `createOrder()` — returns `uid` and `secret`
-2. **Redirect user** to `getPaymentUrl($uid, $secret)` — the payment page
-3. **User authorizes** the wallet debit by clicking "Pay from my wallet"
-4. **Listen for status** via webhook or polling — order transitions through `inProgress` → `done`
+1. **Create order** via `createOrder()` — returns `uid`, `secret`, and `_id`
+2. **Confirm payment** via `confirmWalletPayment($order['_id'])` — triggers wallet debit
+3. **Listen for status** via webhook or polling — order transitions through `inProgress` → `done`
 
-### URL Helpers
+> **Note:** The `_id` field (MongoDB ObjectId) is required for `confirmWalletPayment()`. It is returned in the `createOrder()` response alongside `uid` and `secret`.
+
+### Alternative: User Confirmation via UI
+
+If you prefer the user to confirm manually (e.g. for additional security), you can redirect them to the payment page instead of calling `confirmWalletPayment()`:
 
 ```php
-// Payment page — user confirms and pays here
 $paymentUrl = $api->getPaymentUrl($order['uid'], $order['secret']);
-
-// Order status page — read-only view of the order
-$orderUrl = $api->getOrderUrl($order['uid'], $order['secret']);
+// User visits this URL and clicks "Pay from my wallet"
 ```
 
 For withdrawals:
 - `toValues` must include the **payout wallet address** (the `wallet` field from `to.fields[]`)
 - `toValues` must include the **user email** (identifies whose wallet to debit)
 - `fromValues` remains empty (`stdClass`) since funds come from the internal wallet
-- User **must** be logged in and visit the payment page to authorize the withdrawal
 
 ---
 
