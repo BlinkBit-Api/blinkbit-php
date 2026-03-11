@@ -22,19 +22,50 @@ php -m | grep -E "curl|json"
 
 ## SDK Installation
 
-Copy the SDK files into your project:
+### Option A: Composer
+
+```bash
+composer require blinkbit/php-sdk
+```
+
+Then use the autoloader:
+
+```php
+require 'vendor/autoload.php';
+
+$api = new BlinkBitAPI($url, $key, $secret);
+```
+
+> **Note:** Requires the package to be available on [Packagist](https://packagist.org). Alternatively, install directly from GitHub by adding the repository to your `composer.json`:
+>
+> ```json
+> {
+>     "repositories": [
+>         { "type": "vcs", "url": "https://github.com/BlinkBit-Api/blinkbit-php" }
+>     ],
+>     "require": {
+>         "blinkbit/php-sdk": "dev-main"
+>     }
+> }
+> ```
+
+### Option B: Manual (no dependencies)
+
+Copy the `src/` directory into your project and require the main file:
+
+```php
+require_once __DIR__ . '/src/BlinkBitAPI.php';
+
+$api = new BlinkBitAPI($url, $key, $secret);
+```
+
+Project structure:
 
 ```
 your-project/
   src/
     BlinkBitAPI.php
     BlinkBitAPIException.php
-  examples/
-    1_routes.php
-    2_create_order.php
-    3_get_order.php
-    4_poll_status.php
-    webhook_listener.php
   config.php
 ```
 
