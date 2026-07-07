@@ -175,14 +175,14 @@ Update an order's status (e.g. confirm a preview order).
 |-----------|------|-------------|
 | `$orderUID` | `string` | Order UID |
 | `$orderSecret` | `string` | Order secret |
-| `$status` | `string` | New status (e.g. `"confirmed"`) |
+| `$status` | `string` | New status: `waitPayment`, `inProgress`, or `deleted` |
 
 **Returns:** Updated order object.
 
 **Throws:** `BlinkBitAPIException`
 
 ```php
-$result = $api->updateOrderStatus('1668', 'MEXiZUccrpzYEODwR4QAwhw8', 'confirmed');
+$result = $api->updateOrderStatus('1668', 'MEXiZUccrpzYEODwR4QAwhw8', 'waitPayment');
 ```
 
 ---
@@ -270,6 +270,55 @@ $url = $api->getOrderUrl($order['uid'], $order['secret']);
 
 ## Static Helpers
 
+### parseIpnPayload()
+
+```php
+public static function parseIpnPayload(string $rawBody): array
+```
+
+Parse an IPN/webhook POST body (`application/x-www-form-urlencoded`).
+
+```php
+$params = BlinkBitAPI::parseIpnPayload(file_get_contents('php://input'));
+```
+
+---
+
+### computeIpnHash()
+
+```php
+public static function computeIpnHash(array $params, string $ipnSecret): string
+```
+
+Compute the expected IPN checksum:
+
+```
+SHA256(orderId:newStatus:inAmount:outAmount:xml_from:xml_to:timestamp:ipnSecret)
+```
+
+---
+
+### verifyIpnSignature()
+
+```php
+public static function verifyIpnSignature(array $params, string $ipnSecret): bool
+```
+
+Verify the `hash` field in a parsed IPN payload. Returns `false` when the hash is missing or invalid.
+
+```php
+$params = BlinkBitAPI::parseIpnPayload(file_get_contents('php://input'));
+
+if (!BlinkBitAPI::verifyIpnSignature($params, $ipnSecret)) {
+    http_response_code(403);
+    exit;
+}
+```
+
+See [Webhooks (IPN)](webhooks.md) for the full IPN field list and status codes.
+
+---
+
 ### isFinalStatus()
 
 ```php
@@ -290,6 +339,40 @@ if (BlinkBitAPI::isFinalStatus($order['status'])) {
     echo "Order is complete." . PHP_EOL;
 }
 ```
+
+---
+
+### estimateOutputAmount()
+
+```php
+public static function estimateOutputAmount($inAmount, array $route, int $decimals = null): string
+```
+
+Estimate the expected **output** amount for a given **input** amount. This is a client-side estimation — the actual `outAmount` is calculated server-side and returned in the `createOrder()` response.
+
+**Formula:** `outAmount = inAmount / rateFullNumber − outFeeAmount`
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `$inAmount` | `float\|string` | Input amount |
+| `$route` | `array` | Route object from `getRoutes()` |
+| `$decimals` | `int\|null` | Override precision (`null` = auto from `route.to.decimal`) |
+
+**Returns:** Estimated output amount as string. Precision is auto-detected from the route's `to.decimal` field.
+
+```php
+$routes = $api->getRoutes();
+$route  = $routes[0]; // e.g. TAPI ERC20 -> TAPI Wallet
+
+$estimated = BlinkBitAPI::estimateOutputAmount(10, $route);
+echo "Estimated output: {$estimated}"; // "8.95"
+
+// The actual amount is in the createOrder() response:
+$order = $api->createOrder([...]);
+echo "Actual output: " . $order['outAmount']; // server-calculated
+```
+
+> **Note:** The `amount` parameter in `createOrder()` is always the **input** amount. The API does not support specifying a desired output amount — the server calculates `outAmount` based on the current rate and fees.
 
 ---
 

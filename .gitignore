@@ -1,3 +1,24 @@
+# Local credentials & generated output
 config.php
 output/
 *.log
+
+# PHP / Composer
+vendor/
+.phpunit.result.cache
+
+# Personal WIP — not for official SDK
+update.md
+examples/check_rate.php
+examples/test_extra_data.php
+blinkbit-redesign*.html
+
+# Local E2E / debug scripts
+tests/e2e_webhook_create_order.php
+tests/e2e_webhook_production.sh
+tests/verify_official_ipn_hash.php
+tests/verify_production_webhook_hash.php
+tests/list_routes.php
+tests/.mock-http-server.log
+examples/.e2e_webhook_listener.php
+examples/.webhook_test_listener.php

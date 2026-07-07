@@ -82,6 +82,9 @@ class BlinkBitAPI
      *   @type array  $toValues     Destination fields: [["key"=>"email","value"=>"..."], ...]
      *   @type mixed  $fromValues   Source fields (stdClass for empty, or array of key/value)
      *   @type array  $routeValues  Route-specific fields: [["_id"=>"mongoId","value"=>"..."], ...]
+     *   @type array  $extraData    Merchant metadata object, e.g.
+     *                              ["buyer_info" => ["name" => "...", "email" => "...", "address1" => "...", ...]]
+     *                              buyer_info must be a nested object (UniPayment format), not a JSON string.
      *   @type bool   $agreement    Terms acceptance (default: true)
      *   @type bool   $skipPreview  Skip preview step (default: true)
      *   @type string $lang         Language code (default: "en")
@@ -132,7 +135,7 @@ class BlinkBitAPI
      *
      * @param string $orderUID    Order UID
      * @param string $orderSecret Order secret
-     * @param string $status      New status (e.g. "confirmed")
+     * @param string $status      New status: waitPayment, inProgress, or deleted
      * @return array              Updated order object
      * @throws BlinkBitAPIException
      */
@@ -270,6 +273,97 @@ class BlinkBitAPI
         return in_array(strtolower($status), [
             'done', 'returned', 'deleted',
         ], true);
+    }
+
+    /**
+     * Parse an IPN/webhook POST body (application/x-www-form-urlencoded).
+     *
+     * @param string $rawBody Raw request body from php://input
+     * @return array          Parsed IPN fields
+     */
+    public static function parseIpnPayload(string $rawBody): array
+    {
+        $params = [];
+        parse_str($rawBody, $params);
+
+        return $params;
+    }
+
+    /**
+     * Compute the IPN checksum for webhook verification.
+     *
+     * Hash = SHA256(orderId:newStatus:inAmount:outAmount:xml_from:xml_to:timestamp:ipnSecret)
+     *
+     * @param array  $params    Parsed IPN payload (hash field is ignored if present)
+     * @param string $ipnSecret Same secret passed to createOrder()
+     * @return string           Hex-encoded SHA256 hash
+     */
+    public static function computeIpnHash(array $params, string $ipnSecret): string
+    {
+        $required = ['orderId', 'newStatus', 'inAmount', 'outAmount', 'xml_from', 'xml_to', 'timestamp'];
+        foreach ($required as $key) {
+            if (!array_key_exists($key, $params)) {
+                throw new InvalidArgumentException("Missing IPN field: {$key}");
+            }
+        }
+
+        $stringForHash = implode(':', [
+            (string) $params['orderId'],
+            (string) $params['newStatus'],
+            (string) $params['inAmount'],
+            (string) $params['outAmount'],
+            (string) $params['xml_from'],
+            (string) $params['xml_to'],
+            (string) $params['timestamp'],
+            $ipnSecret,
+        ]);
+
+        return hash('sha256', $stringForHash);
+    }
+
+    /**
+     * Verify an IPN/webhook signature.
+     *
+     * @param array  $params    Parsed IPN payload (must include hash field)
+     * @param string $ipnSecret Same secret passed to createOrder()
+     */
+    public static function verifyIpnSignature(array $params, string $ipnSecret): bool
+    {
+        $receivedHash = (string) ($params['hash'] ?? '');
+        if ($receivedHash === '' || $ipnSecret === '') {
+            return false;
+        }
+
+        return hash_equals(self::computeIpnHash($params, $ipnSecret), $receivedHash);
+    }
+
+    /**
+     * Estimate the expected output amount for a given input amount.
+     *
+     * Formula: outAmount = inAmount / rateFullNumber - outFeeAmount
+     * Precision is auto-detected from route.to.decimal.
+     *
+     * Note: This is a client-side estimation. The actual outAmount is
+     * calculated server-side and returned in the createOrder() response.
+     *
+     * @param float|string $inAmount  Input amount
+     * @param array        $route     Route object from getRoutes() or getRoute()
+     * @param int|null     $decimals  Override rounding precision (null = auto from route)
+     * @return string                 Estimated output amount
+     */
+    public static function estimateOutputAmount($inAmount, array $route, ?int $decimals = null): string
+    {
+        $rate = (float) ($route['rate']['rateFullNumber'] ?? $route['rate'] ?? 1);
+        $fee  = (float) ($route['rate']['outFeeAmount']  ?? $route['fee']  ?? 0);
+        $dec = $decimals ?? ($route['to']['decimal'] ?? null);
+        if ($dec === null) {
+            throw new \InvalidArgumentException('Route is missing to.decimal — pass $decimals manually or use a full route object from getRoutes()');
+        }
+        $dec = (int) $dec;
+
+        $output = (float) $inAmount / $rate - $fee;
+
+        return number_format(max(0, floor($output * pow(10, $dec)) / pow(10, $dec)), $dec, '.', '');
     }
 
     /**

@@ -220,11 +220,11 @@ $order = $api->createOrder([
     // toValues not required at this stage
 ]);
 
-// User reviews order, then confirms:
+// User reviews order, then confirms (preview -> waitPayment):
 $api->updateOrderStatus(
     (string) $order['uid'],
     $order['secret'],
-    'confirmed'
+    'waitPayment'
 );
 ```
 

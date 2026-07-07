@@ -93,6 +93,8 @@ Generate API keys at your BlinkBit admin panel (`/api-key/`).
 | `getOrder($uid, $secret)` | Retrieve order details and status |
 | `updateOrderStatus($uid, $secret, $status)` | Update order status (e.g. confirm preview) |
 | `BlinkBitAPI::isFinalStatus($status)` | Check if order reached a terminal state |
+| `BlinkBitAPI::parseIpnPayload($rawBody)` | Parse IPN webhook body (form-urlencoded) |
+| `BlinkBitAPI::verifyIpnSignature($params, $ipnSecret)` | Verify IPN webhook signature |
 | `BlinkBitAPI::getDepositAddress($order)` | Extract deposit wallet address from order |
 | `BlinkBitAPI::getRequiredConfirmations($order)` | Extract required blockchain confirmations |
 | `request($method, $params)` | Low-level request for unwrapped endpoints |
